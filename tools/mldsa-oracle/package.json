@@ -1,0 +1,11 @@
+{
+  "name": "mldsa-oracle",
+  "private": true,
+  "description": "Test vectors for the mldsa_verify host function from an independent ML-DSA implementation",
+  "type": "module",
+  "scripts": { "gen": "node gen.mjs" },
+  "dependencies": {
+    "@noble/hashes": "1.8.0",
+    "@noble/post-quantum": "0.7.1"
+  }
+}

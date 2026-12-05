@@ -1839,6 +1839,35 @@ namespace webassembly {
          int32_t ed25519_verify( span<const char> msg, span<const char> sig, span<const char> pub ) const;
 
          /**
+          * alcor-chain: verifies an ML-DSA signature (FIPS 204, post-quantum). Needs the MLDSA_VERIFY protocol feature.
+          *
+          * Pure ML-DSA with a context string (FIPS 204 algorithm 3), the form wallets sign with. The parameter set
+          * follows from the public key: 1312 bytes is ML-DSA-44, 1952 ML-DSA-65, 2592 ML-DSA-87. The signature must
+          * then be 2420, 3309 or 4627 bytes. Verification is mldsa-native v2.0.0 (vendored, pinned): its AVX2 code on
+          * CPUs that have AVX2, else portable C, with the same results.
+          *
+          * Import it in a contract as
+          *    __attribute__((eosio_wasm_import))
+          *    int32_t mldsa_verify(const char* msg, uint32_t msg_len, const char* ctx, uint32_t ctx_len,
+          *                         const char* sig, uint32_t sig_len, const char* pub, uint32_t pub_len);
+          *
+          * CPU: metered by time like every host function, tens of microseconds plus SHAKE256 of the message;
+          * checktime runs after the call. Messages are capped at config::mldsa_verify_max_message_size (64 KiB).
+          * If verification cannot get its working memory the node stops (std::bad_alloc); that is never reported
+          * as an invalid signature.
+          *
+          * @ingroup crypto
+          * @param msg - the signed message, at most 64 KiB
+          * @param ctx - the context string, at most 255 bytes; empty if the signer used none
+          * @param sig - the signature
+          * @param pub - the public key
+          *
+          * @return 0 if the signature is valid; -1 if it is not, or if the key has no ML-DSA size, the signature
+          *         the wrong size for it, the context more than 255 bytes or the message more than 64 KiB.
+         */
+         int32_t mldsa_verify( span<const char> msg, span<const char> ctx, span<const char> sig, span<const char> pub ) const;
+
+         /**
           * Host function for G1 addition on the elliptic curve bls12-381
           *
           * @ingroup crypto

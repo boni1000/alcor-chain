@@ -1,5 +1,6 @@
 add_subdirectory( secp256k1 )
 add_subdirectory( libsodium )
+add_subdirectory( mldsa )
 add_subdirectory( libraries/bn256/src )
 add_subdirectory( libraries/bls12-381 )
 add_subdirectory( libraries/boringssl )
@@ -51,6 +52,7 @@ set( fc_sources
      src/crypto/elliptic_webauthn.cpp
      src/crypto/elliptic_em.cpp
      src/crypto/elliptic_ed.cpp
+     src/crypto/mldsa.cpp
      src/crypto/signing_message.cpp
      src/crypto/rand.cpp
      src/crypto/public_key.cpp
@@ -97,6 +99,8 @@ target_include_directories(fc PUBLIC include)
 
 # libsodium (ED keys) stays private to fc: no public fc header includes sodium.h
 target_link_libraries(fc PRIVATE sodium)
+# mldsa-native (the mldsa_verify host function) stays private to fc as well: fc/crypto/mldsa.hpp is plain C++
+target_link_libraries(fc PRIVATE mldsa)
 
 # try and make this very clear that this json parser is intended only for webauthn parsing..
 set_source_files_properties(src/crypto/elliptic_webauthn.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/include/fc/crypto/webauthn_json/include")

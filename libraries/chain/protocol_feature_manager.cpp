@@ -363,6 +363,20 @@ host function call will trigger a transition to the Savanna consensus algorithm.
               builtin_protocol_feature_t::disable_deferred_trxs_stage_2
             }
          } )
+         (  builtin_protocol_feature_t::mldsa_verify, builtin_protocol_feature_spec{
+            "MLDSA_VERIFY",
+            fc::variant("ec71ac7a128e4b677e8b0c71c770833c1849bed0c7619738eb96afd39fbe82a6").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: MLDSA_VERIFY
+
+Adds the mldsa_verify host function, which verifies an ML-DSA signature
+(FIPS 204, pure ML-DSA with a context string of at most 255 bytes) under an
+ML-DSA-44, ML-DSA-65 or ML-DSA-87 public key. The size of the key selects the
+parameter set. Messages longer than 64 KiB are refused.
+*/
+            {}
+         } )
    ;
 
 

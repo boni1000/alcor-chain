@@ -43,3 +43,6 @@
 [submodule "libraries/libfc/libsodium/libsodium"]
 	path = libraries/libfc/libsodium/libsodium
 	url = https://github.com/jedisct1/libsodium.git
+[submodule "libraries/libfc/mldsa/mldsa-native"]
+	path = libraries/libfc/mldsa/mldsa-native
+	url = https://github.com/pq-code-package/mldsa-native.git

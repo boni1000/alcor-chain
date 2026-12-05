@@ -40,6 +40,9 @@ enum class builtin_protocol_feature_t : uint32_t {
    disable_deferred_trxs_stage_2 = 23,
    savanna = 24,
    reserved_private_fork_protocol_features = 500000,
+   // alcor-chain features: numbered after the private-fork marker, so they never collide with a future Spring
+   // feature (the value is part of the feature digest and can never change)
+   mldsa_verify = 500001,
 };
 
 struct protocol_feature_subjective_restrictions {

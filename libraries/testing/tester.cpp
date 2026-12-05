@@ -1459,6 +1459,10 @@ namespace eosio::testing {
    std::vector<builtin_protocol_feature_t> base_tester::get_all_builtin_protocol_features() {
       std::vector<builtin_protocol_feature_t> builtins;
       for( const auto& f : builtin_protocol_feature_codenames ) {
+         // alcor-chain: its own features (numbered after the private-fork marker) are activated by their own tests,
+         // so Spring's tests, and their reference logs, run exactly as before
+         if( f.first > builtin_protocol_feature_t::reserved_private_fork_protocol_features )
+            continue;
          builtins.push_back( f.first );
       }
 

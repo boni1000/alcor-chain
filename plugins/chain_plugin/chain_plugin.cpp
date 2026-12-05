@@ -26,6 +26,7 @@
 #include <boost/lexical_cast.hpp>
 
 #include <fc/io/json.hpp>
+#include <fc/crypto/mldsa.hpp>
 #include <fc/variant.hpp>
 #include <cstdlib>
 
@@ -542,6 +543,8 @@ void chain_plugin_impl::plugin_initialize(const variables_map& options) {
                                          });
          ilog("eos-vm-oc-whitelist accounts: ${a}", ("a", s));
       }
+      // alcor-chain: the ML-DSA code the mldsa_verify host function uses on this CPU (same results either way)
+      ilog("mldsa_verify: ${impl}", ("impl", fc::mldsa::avx2_in_use() ? "AVX2" : "portable C"));
       if( options.count( "action-blacklist" )) {
          const std::vector<std::string>& acts = options["action-blacklist"].as<std::vector<std::string>>();
          auto& list = chain_config->action_blacklist;

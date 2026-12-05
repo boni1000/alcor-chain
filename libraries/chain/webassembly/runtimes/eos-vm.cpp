@@ -642,6 +642,9 @@ REGISTER_CF_HOST_FUNCTION( k1_recover );
 // alcor-chain, from genesis
 REGISTER_CF_HOST_FUNCTION( ed25519_verify );
 
+// alcor-chain, mldsa_verify protocol feature
+REGISTER_CF_HOST_FUNCTION( mldsa_verify );
+
 // bls_primitives protocol feature
 REGISTER_CF_HOST_FUNCTION( bls_g1_add );
 REGISTER_CF_HOST_FUNCTION( bls_g2_add );

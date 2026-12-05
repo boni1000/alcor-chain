@@ -8,6 +8,7 @@
 #include <fc/crypto/sha3.hpp>
 #include <fc/crypto/k1_recover.hpp>
 #include <fc/crypto/elliptic_ed.hpp>
+#include <fc/crypto/mldsa.hpp>
 #include <bn256/bn256.h>
 #include <bls12-381/bls12-381.hpp>
 
@@ -229,6 +230,15 @@ namespace eosio::chain::webassembly {
           msg.size() > config::ed25519_verify_max_message_size )
          return return_code::failure;
       const bool valid = fc::ed::verify_detached( sig.data(), msg.data(), msg.size(), pub.data() );
+      context.trx_context.checktime();
+      return valid ? return_code::success : return_code::failure;
+   }
+
+   int32_t interface::mldsa_verify( span<const char> msg, span<const char> ctx, span<const char> sig, span<const char> pub ) const {
+      if( msg.size() > config::mldsa_verify_max_message_size )
+         return return_code::failure;
+      const bool valid = fc::mldsa::verify( msg.data(), msg.size(), ctx.data(), ctx.size(),
+                                            sig.data(), sig.size(), pub.data(), pub.size() );
       context.trx_context.checktime();
       return valid ? return_code::success : return_code::failure;
    }

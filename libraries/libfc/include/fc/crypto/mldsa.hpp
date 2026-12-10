@@ -4,8 +4,8 @@
  *
  * Pure ML-DSA with a context string (FIPS 204 algorithm 3), the form wallets sign with: @noble/post-quantum,
  * liboqs, and the QRL Web3 Wallet (ML-DSA-87, context "ZOND"). Verification is mldsa-native v2.0.0, vendored and
- * pinned (libraries/libfc/mldsa): its AVX2 code on x86-64 CPUs that have AVX2, else portable C. Both give the same
- * answer; the choice is made once at startup.
+ * pinned (libraries/libfc/mldsa): its AVX2 code on x86-64 CPUs that have AVX2 and POPCNT, else portable C. Both
+ * give the same answer; the choice is made once at startup.
  *
  * The three parameter sets have different public key sizes, so the key's size says which one it is; the
  * signature must then have that parameter set's size.
@@ -37,7 +37,7 @@ namespace fc::mldsa {
    bool verify( const char* msg, size_t msg_size, const char* ctx, size_t ctx_size,
                 const char* sig, size_t sig_size, const char* pub, size_t pub_size );
 
-   /// True if verification uses the AVX2 code (x86-64 CPU with AVX2), false for portable C.
+   /// True if verification uses the AVX2 code (x86-64 CPU with AVX2 and POPCNT), false for portable C.
    bool avx2_in_use();
 
    /// True if this CPU could run the AVX2 code.

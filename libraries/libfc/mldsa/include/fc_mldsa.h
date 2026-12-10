@@ -32,7 +32,8 @@ extern "C" {
 int fc_mldsa_verify(const uint8_t *msg, size_t msg_size, const uint8_t *ctx, size_t ctx_size, const uint8_t *sig,
                     size_t sig_size, const uint8_t *pub, size_t pub_size);
 
-/* On x86-64 the AVX2 code is used when the CPU has AVX2 (checked once at startup), else portable C. Same answers. */
+/* On x86-64 the AVX2 code is used when the CPU has AVX2 and POPCNT (checked once at startup), else portable C. Same
+ * answers. */
 int fc_mldsa_avx2_available(void); /* 1 if this CPU could run the AVX2 code */
 int fc_mldsa_avx2_in_use(void);    /* 1 if verification uses it */
 /* For tests only, with no verification running on other threads: 0 forces portable C, 1 turns AVX2 back on if the

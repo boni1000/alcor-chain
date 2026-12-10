@@ -1844,7 +1844,7 @@ namespace webassembly {
           * Pure ML-DSA with a context string (FIPS 204 algorithm 3), the form wallets sign with. The parameter set
           * follows from the public key: 1312 bytes is ML-DSA-44, 1952 ML-DSA-65, 2592 ML-DSA-87. The signature must
           * then be 2420, 3309 or 4627 bytes. Verification is mldsa-native v2.0.0 (vendored, pinned): its AVX2 code on
-          * CPUs that have AVX2, else portable C, with the same results.
+          * CPUs that have AVX2 and POPCNT, else portable C, with the same results.
           *
           * Import it in a contract as
           *    __attribute__((eosio_wasm_import))

@@ -5,9 +5,10 @@
  *  - working buffers on the heap, 32-byte aligned for the AVX2 code, not on the stack: a host function runs on
  *    whatever stack the WebAssembly runtime is using, and ML-DSA-87 verification needs tens of KB of buffers;
  *  - on x86-64, mldsa-native's AVX2 code (hand-written assembly) is built in and chosen at run time, only if the CPU
- *    has AVX2 (fc_mldsa_avx2, set once at startup from CPUID). The C code itself is compiled without -mavx2, so a
- *    node on a CPU without AVX2 never executes an AVX2 instruction. Both paths give the same answer; the unit
- *    tests check that on every test vector and on random changes to valid signatures. */
+ *    has AVX2 and POPCNT, which the assembly also uses (fc_mldsa_avx2, set once at startup from CPUID). The C code
+ *    itself is compiled without -mavx2, so a node on any other CPU never executes an AVX2 or POPCNT instruction.
+ *    Both paths give the same answer; the unit tests check that on every test vector and on random changes to valid
+ *    signatures. */
 #ifndef MLD_CONFIG_H
 #define MLD_CONFIG_H
 

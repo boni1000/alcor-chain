@@ -288,4 +288,98 @@ BOOST_AUTO_TEST_CASE(sizes) try {
    t.produce_block();
 } FC_LOG_AND_RETHROW()
 
+// An empty context (ctx_len 0) whose pointer lies inside, at the end of, or beyond the contract's linear memory.
+// Action data: i32 expected result, u32 context pointer, u32 signature size, u32 public key size, u32 mode
+// (0 = mldsa_verify with ctx_len 0, 1 = sha256 of 0 bytes at that pointer), then the signature, the public key and
+// the message (the rest).
+namespace {
+   const char ctx_ptr_wast[] = R"=====(
+(module
+ (import "env" "action_data_size" (func $action_data_size (result i32)))
+ (import "env" "read_action_data" (func $read_action_data (param i32 i32) (result i32)))
+ (import "env" "eosio_assert" (func $eosio_assert (param i32 i32)))
+ (import "env" "sha256" (func $sha256 (param i32 i32 i32)))
+ (import "env" "mldsa_verify" (func $mldsa_verify (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)))
+ (memory $0 3)
+ (data (i32.const 0) "mldsa_verify returned an unexpected result\00")
+ (export "apply" (func $apply))
+ (func $apply (param $receiver i64) (param $account i64) (param $action i64)
+  (local $size i32) (local $sig i32) (local $pub i32) (local $msg i32)
+  (set_local $size (call $action_data_size))
+  (drop (call $read_action_data (i32.const 64) (get_local $size)))
+  (block $not_sha
+   (br_if $not_sha (i32.ne (i32.load (i32.const 80)) (i32.const 1)))
+   (call $sha256 (i32.load (i32.const 68)) (i32.const 0) (i32.const 1024))
+   (return))
+  (set_local $sig (i32.const 84))
+  (set_local $pub (i32.add (get_local $sig) (i32.load (i32.const 72))))
+  (set_local $msg (i32.add (get_local $pub) (i32.load (i32.const 76))))
+  (call $eosio_assert
+   (i32.eq
+    (call $mldsa_verify
+     (get_local $msg) (i32.sub (i32.add (i32.const 64) (get_local $size)) (get_local $msg))
+     (i32.load (i32.const 68)) (i32.const 0)
+     (get_local $sig) (i32.load (i32.const 72))
+     (get_local $pub) (i32.load (i32.const 76)))
+    (i32.load (i32.const 64)))
+   (i32.const 0))
+ )
+)
+)=====";
+
+   bytes ctx_ptr_call(uint32_t mode, int32_t expected, uint32_t ctx_ptr,
+                      const bytes& sig, const bytes& pub, const bytes& msg) {
+      bytes data(20);
+      const uint32_t sig_size = sig.size(), pub_size = pub.size();
+      std::memcpy(data.data(), &expected, 4);
+      std::memcpy(data.data() + 4, &ctx_ptr, 4);
+      std::memcpy(data.data() + 8, &sig_size, 4);
+      std::memcpy(data.data() + 12, &pub_size, 4);
+      std::memcpy(data.data() + 16, &mode, 4);
+      for (const auto* part : {&sig, &pub, &msg})
+         data.insert(data.end(), part->begin(), part->end());
+      return data;
+   }
+} // namespace
+
+// An empty context may point anywhere up to the end of linear memory, the end included; one byte further traps before
+// mldsa_verify runs ("access violation"). That is Spring's check of every span argument: sha256 over 0 bytes at the
+// same pointers behaves the same way, on the interpreter, JIT and OC alike. antelope-rust applies the same rule
+// (agreed 10 Dec 2026), so a contract gets the same result on both.
+BOOST_AUTO_TEST_CASE(empty_context_pointer) try {
+   mldsa_tester t;
+   t.activate();
+   t.create_accounts({"ctxptr"_n});
+   t.produce_block();
+   t.set_code("ctxptr"_n, ctx_ptr_wast);
+   t.produce_block();
+   const auto cases = load_corpus();
+   const auto& c = find_case(cases, 44, "short message");
+   BOOST_REQUIRE(c.ctx.empty());
+   BOOST_REQUIRE_EQUAL(c.expect, 0);
+   auto push = [&](uint32_t mode, uint32_t ptr) {
+      signed_transaction trx;
+      trx.actions.emplace_back(vector<permission_level>{{"ctxptr"_n, config::active_name}}, "ctxptr"_n, "verify"_n,
+                               ctx_ptr_call(mode, 0, ptr, c.sig, c.pub, c.msg));
+      t.set_transaction_headers(trx);
+      trx.sign(t.get_private_key("ctxptr"_n, "active"), t.get_chain_id());
+      t.push_transaction(trx);
+   };
+   const uint32_t memory_size = 3 * 64 * 1024; // (memory $0 3)
+   for (uint32_t ptr : {0u, 84u, memory_size - 1, memory_size}) {
+      BOOST_TEST_CONTEXT("pointer " << ptr) {
+         push(0, ptr); // the contract asserts that mldsa_verify returned 0: the signature verifies
+         push(1, ptr);
+      }
+   }
+   auto access_violation = fc_exception_message_starts_with("access violation");
+   for (uint32_t ptr : {memory_size + 1, 4 * 64 * 1024u, 0x7fffffffu, 0xffffffffu}) {
+      BOOST_TEST_CONTEXT("pointer " << ptr) {
+         BOOST_CHECK_EXCEPTION(push(0, ptr), wasm_execution_error, access_violation);
+         BOOST_CHECK_EXCEPTION(push(1, ptr), wasm_execution_error, access_violation);
+      }
+   }
+   t.produce_block();
+} FC_LOG_AND_RETHROW()
+
 BOOST_AUTO_TEST_SUITE_END()

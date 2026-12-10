@@ -56,9 +56,11 @@ int fc_mldsa_avx2 = 0;
 static int cpu_has_avx2(void)
 {
 #if defined(MLD_CONFIG_CUSTOM_CAPABILITY_FUNC)
-  /* GCC and Clang: CPUID leaf 7 for AVX2, and XGETBV for the OS saving the YMM registers */
+  /* GCC and Clang: CPUID leaf 7 for AVX2, and XGETBV for the OS saving the YMM registers. mldsa-native's AVX2
+   * code also runs POPCNT (popcntl in the rej_uniform assembly, used to expand the matrix in every verify), its
+   * only instruction outside AVX2, so both are required: a VM can report AVX2 while hiding POPCNT. */
   __builtin_cpu_init();
-  return __builtin_cpu_supports("avx2") ? 1 : 0;
+  return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("popcnt") ? 1 : 0;
 #else
   return 0;
 #endif

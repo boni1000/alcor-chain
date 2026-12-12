@@ -382,4 +382,128 @@ BOOST_AUTO_TEST_CASE(empty_context_pointer) try {
    t.produce_block();
 } FC_LOG_AND_RETHROW()
 
+// Cases from antelope-rust's parity suite (crates/core/antelope-chain/tests/alcor_mldsa_ed25519_parity.rs,
+// v0.1.0-beta.13) that the tests above did not cover: a contract without a memory section, overlapping spans, and
+// signatures with a 32-byte prefix. Spring gives the same results on the interpreter, JIT and OC (checked 12 Dec 2026).
+namespace {
+   // No memory section: mldsa_verify(0, 0, 0, 0, 0, 0, 0, 0), result dropped (antelope-rust's contract).
+   const char no_memory_wast[] = R"=====(
+(module
+ (import "env" "mldsa_verify" (func $mldsa_verify (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)))
+ (export "apply" (func $apply))
+ (func $apply (param $receiver i64) (param $account i64) (param $action i64)
+  (drop (call $mldsa_verify (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)
+                            (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)))
+ )
+)
+)=====";
+
+   // Raw pointers. Action data, read to offset 64: i32 expected result, then msg_ptr, msg_len, ctx_ptr, ctx_len,
+   // sig_ptr, sig_len, pub_ptr, pub_len (u32), then a payload that lands at offset 100 (antelope-rust's layout).
+   const char rawcall_wast[] = R"=====(
+(module
+ (import "env" "action_data_size" (func $action_data_size (result i32)))
+ (import "env" "read_action_data" (func $read_action_data (param i32 i32) (result i32)))
+ (import "env" "eosio_assert" (func $eosio_assert (param i32 i32)))
+ (import "env" "mldsa_verify" (func $mldsa_verify (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)))
+ (memory $0 3)
+ (data (i32.const 0) "mldsa_verify returned an unexpected result\00")
+ (export "apply" (func $apply))
+ (func $apply (param $receiver i64) (param $account i64) (param $action i64)
+  (drop (call $read_action_data (i32.const 64) (call $action_data_size)))
+  (call $eosio_assert
+   (i32.eq
+    (call $mldsa_verify
+     (i32.load (i32.const 68)) (i32.load (i32.const 72)) (i32.load (i32.const 76)) (i32.load (i32.const 80))
+     (i32.load (i32.const 84)) (i32.load (i32.const 88)) (i32.load (i32.const 92)) (i32.load (i32.const 96)))
+    (i32.load (i32.const 64)))
+   (i32.const 0))
+ )
+)
+)=====";
+
+   struct span_args { uint32_t msg_ptr, msg_len, ctx_ptr, ctx_len, sig_ptr, sig_len, pub_ptr, pub_len; };
+
+   bytes rawcall(int32_t expected, const span_args& a, const bytes& payload) {
+      bytes data(36);
+      std::memcpy(data.data(), &expected, 4);
+      const uint32_t v[8] = {a.msg_ptr, a.msg_len, a.ctx_ptr, a.ctx_len, a.sig_ptr, a.sig_len, a.pub_ptr, a.pub_len};
+      std::memcpy(data.data() + 4, v, 32);
+      data.insert(data.end(), payload.begin(), payload.end());
+      return data;
+   }
+
+   void push_action(mldsa_tester& t, name acct, const bytes& data) {
+      signed_transaction trx;
+      trx.actions.emplace_back(vector<permission_level>{{acct, config::active_name}}, acct, "verify"_n, data);
+      t.set_transaction_headers(trx);
+      trx.sign(t.get_private_key(acct, "active"), t.get_chain_id());
+      t.push_transaction(trx);
+   }
+} // namespace
+
+// Without a memory section even zero-length spans at 0 fail Spring's span check: "access violation", before
+// mldsa_verify runs. antelope-rust traps as well.
+BOOST_AUTO_TEST_CASE(parity_no_memory_section) try {
+   mldsa_tester t;
+   t.activate();
+   t.create_accounts({"nomem"_n});
+   t.produce_block();
+   t.set_code("nomem"_n, no_memory_wast);
+   t.produce_block();
+   BOOST_CHECK_EXCEPTION(push_action(t, "nomem"_n, {}), wasm_execution_error,
+                         fc_exception_message_starts_with("access violation"));
+} FC_LOG_AND_RETHROW()
+
+// Two non-empty spans that share a byte trap before mldsa_verify runs ("pointers not allowed to alias", Spring's
+// check of every host function with span arguments); an empty span may sit anywhere. antelope-rust: the same.
+BOOST_AUTO_TEST_CASE(parity_overlapping_spans) try {
+   mldsa_tester t;
+   t.activate();
+   t.create_accounts({"rawcall"_n});
+   t.produce_block();
+   t.set_code("rawcall"_n, rawcall_wast);
+   t.produce_block();
+   const auto cases = load_corpus();
+   const auto& c = find_case(cases, 44, "short message");
+   BOOST_REQUIRE(c.ctx.empty());
+   BOOST_REQUIRE_LT(c.msg.size(), 156u);
+   const uint32_t m = c.msg.size(), s = c.sig.size(), p = c.pub.size();
+   bytes payload(4096 - 100 + p, 0); // msg at 100, sig at 256, pub at 4096
+   std::copy(c.msg.begin(), c.msg.end(), payload.begin());
+   std::copy(c.sig.begin(), c.sig.end(), payload.begin() + (256 - 100));
+   std::copy(c.pub.begin(), c.pub.end(), payload.begin() + (4096 - 100));
+   auto call = [&](int32_t expected, const span_args& a) { push_action(t, "rawcall"_n, rawcall(expected, a, payload)); };
+
+   call(0, {100, m, 0, 0, 256, s, 4096, p});        // separate spans: the signature verifies
+   call(0, {100, m, 100, 0, 256, s, 4096, p});      // an empty context on the first byte of the message
+   call(-1, {100, m, 100 + m, 2, 256, s, 4096, p}); // a context right after the message: no overlap, wrong context
+   t.produce_block();
+
+   auto alias = fc_exception_message_is("pointers not allowed to alias");
+   const std::vector<std::pair<const char*, span_args>> overlapping = {
+      {"context inside the message", {100, m, 100, 2, 256, s, 4096, p}},
+      {"context inside the public key", {100, m, 4096, 2, 256, s, 4096, p}},
+      {"public key starts on the signature's last byte", {100, m, 0, 0, 256, s, 256 + s - 1, p}},
+      {"message and signature are the same span", {256, s, 0, 0, 256, s, 4096, p}},
+   };
+   for (const auto& [label, a] : overlapping)
+      BOOST_TEST_CONTEXT(label) { BOOST_CHECK_EXCEPTION(call(-1, a), wasm_exception, alias); }
+   t.produce_block();
+} FC_LOG_AND_RETHROW()
+
+// antelope-rust's "key_hint-prefixed" signatures: 32 zero bytes before a valid signature. A wrong size: -1, no trap.
+BOOST_AUTO_TEST_CASE(parity_prefixed_signature) try {
+   mldsa_tester t;
+   t.activate();
+   const auto cases = load_corpus();
+   for (uint32_t level : {44u, 65u, 87u}) {
+      const auto& c = find_case(cases, level, "short message");
+      bytes hinted(32, 0);
+      hinted.insert(hinted.end(), c.sig.begin(), c.sig.end());
+      BOOST_TEST_CONTEXT("ML-DSA-" << level) { t.call(verify_call(-1, c.ctx, hinted, c.pub, c.msg)); }
+   }
+   t.produce_block();
+} FC_LOG_AND_RETHROW()
+
 BOOST_AUTO_TEST_SUITE_END()

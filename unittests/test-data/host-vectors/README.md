@@ -1,11 +1,42 @@
-# Host function test vectors (draft 1)
+# Host function test vectors (drafts 1 and 2)
 
 One JSON file per host function, checked against `host-vectors.schema.json`. Each
 implementation reads the same files in its own unit test. A case describes one call
 (arguments and linear memory) and the single outcome every implementation must produce.
 
-`mldsa_verify.json` is a worked example: the 60 existing oracle vectors plus the
-memory and size edge cases, converted to this format.
+`mldsa_verify.json`, `ed25519_verify.json`, `fndsa_verify.json`, `lms_verify.json`,
+`bip340_verify.json`, and `ed25519_verify_batch.json` are the draft-1 files currently
+vendored here.
+
+Draft 2 adds fixed-width pointers, void success and execution-mode constraints.
+The six draft-1 files are unchanged. Use `schema_version: 2` for the new conventions below.
+
+## Files
+
+| File | Import | Activation | Cases | Return convention |
+|---|---|---|---:|---|
+| `mldsa_verify.json` | `env.mldsa_verify` | `protocol_feature` (`MLDSA_VERIFY`) | 71 | `0` valid, `-1` invalid |
+| `ed25519_verify.json` | `env.ed25519_verify` | `genesis` (`alcor-testnet.toml`) | 58 | `0` valid, `-1` invalid |
+| `fndsa_verify.json` | `env.fndsa_verify` | `genesis` (`pq-devnet.toml`) | 46 | `1` valid, `0` invalid; `msg > 64 KiB` traps `other` |
+| `lms_verify.json` | `env.lms_verify` | `genesis` (`pq-devnet.toml`) | 55 | `1` valid, `0` invalid; msg/sig/pk caps trap `other` |
+| `bip340_verify.json` | `env.bip340_verify` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 54 | `0` valid, `-1` invalid |
+| `ed25519_verify_batch.json` | `env.ed25519_verify_batch` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 48 | `0` valid, `-1` invalid |
+| `sha1`, `sha256`, `sha512`, `ripemd160` | `env.<name>` | `genesis` | 17 each | void, fixed digest output |
+| `assert_sha1`, `assert_sha256`, `assert_sha512`, `assert_ripemd160` | `env.<name>` | `genesis` | 19 each | void or mismatch trap |
+| `sha3.json` | `env.sha3` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 20 | void, SHA3-256 or Keccak-256 |
+| `blake2_f.json` | `env.blake2_f` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 18 | `0` success, `-1` invalid size |
+| `mod_exp.json` | `env.mod_exp` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 19 | `0` success, `-1` invalid size |
+| `recover_key.json` | `env.recover_key` | `genesis` | 35 | `34` packed K1/R1 key or trap |
+| `assert_recover_key.json` | `env.assert_recover_key` | `genesis` | 40 | void or mismatch/decode/activation trap |
+| `k1_recover.json` | `env.k1_recover` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 25 | `0` success, `-1` failure |
+| `alt_bn128_add.json` | `env.alt_bn128_add` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 30 | `0` success, `-1` failure |
+| `alt_bn128_mul.json` | `env.alt_bn128_mul` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 33 | `0` success, `-1` failure |
+| `alt_bn128_pair.json` | `env.alt_bn128_pair` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 31 | `0` true, `1` false, `-1` invalid |
+| `bls_g1_add`, `bls_g2_add` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 24, 23 | `0` success, `-1` invalid |
+| `bls_g1_weighted_sum`, `bls_g2_weighted_sum` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 28, 27 | `0` success, `-1` invalid |
+| `bls_pairing.json` | `env.bls_pairing` | `protocol_feature` (`BLS_PRIMITIVES2`) | 24 | `0` writes Fp12, `-1` invalid |
+| `bls_g1_map`, `bls_g2_map` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 17, 18 | `0` success, `-1` invalid |
+| `bls_fp_mod`, `bls_fp_mul`, `bls_fp_exp` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 19, 23, 24 | `0` success, `-1` invalid |
 
 ## Scope
 
@@ -15,13 +46,20 @@ In scope: functions whose result depends only on their arguments and linear memo
 Out of scope for draft 1: functions that read chain state, CPU billing, deadlines,
 and the bytes left in memory after a trap.
 
+An unmarked case describes a consensus rule that holds in every execution mode.
+In draft 2, `applies_to: "speculative"` marks a local policy expectation, not a
+reason to reject a block. `applies_to: "block_validation"` is for validation only.
+The speculative runner rejects unsupported modes rather than silently running
+them under the wrong rules. The `mod_exp` cost of 106 is permitted in both modes;
+the two rejection cases apply only to speculative execution.
+
 ## File layout
 
 | Field | Meaning |
 |---|---|
 | `function`, `module`, `signature` | The import and its WebAssembly type. A runner asserts these against its own table. |
 | `activation` | `protocol_feature` with the feature digest, or `genesis`. A runner asserts the digest equals the one in its chain configuration. `before` states what happens to a contract importing the function before activation. |
-| `args` | Logical arguments in call order. A `span` or `out_span` takes two wasm params (pointer, length); a scalar takes one. |
+| `args` | Logical arguments in call order. A `span` or `out_span` takes two wasm params (pointer, length) unless it declares `fixed_bytes`; a scalar takes one. |
 | `memory` | Default linear memory: `{ "pages": n }`, or `"none"` for a module without memory. A case may override it. |
 | `blobs` | Named byte strings reused by cases (keys, long signatures). |
 | `sources` | Where expected results come from. Every case names one. |
@@ -50,6 +88,14 @@ A span input has two forms.
   - `data` is written at `ptr` only if it fits inside memory. Explicit spans are
     written in argument order, so where two overlap the later one's bytes win.
 
+In draft 2 a `span` or `out_span` with `fixed_bytes: N` takes one wasm `i32`
+pointer and exactly `N` bytes. For example, `sha256` takes a `(ptr, len)` input
+and a `fixed_bytes: 32` output. Its explicit output may be `{ "ptr": 256 }`
+or include 32 bytes of `data`. Do not supply `len`. Placed data must also be
+exactly `N` bytes. Only spans may declare a positive fixed width.
+The schema cannot match input names to declarations. Every consumer must check
+these widths and reject a bare `ptr` on a variable-length span.
+
 Memory not written by the case is zero. Every argument in `args` must appear in
 `inputs`; a case may not name an argument the file does not declare.
 
@@ -57,8 +103,14 @@ Memory not written by the case is zero. Every argument in `args` must appear in
 
 A case expects exactly one of:
 
-- `{ "return": n }`: the call returns `n` and the transaction continues. For an
-  `out_span`, `outputs` gives the bytes it must hold afterwards.
+- `{ "return": n }`: the call returns `n` and the transaction continues.
+  A draft-2 void import uses `null` for **both** `signature.result` and
+  `expect.return`. Omitting `return` is not a successful void call.
+  `expect.outputs` maps each `out_span` name to the full post-call lowercase hex
+  string, including untouched bytes. The fixtures prefill outputs with sentinels
+  and the contract compares them and the neighboring in-bounds guard bytes.
+  `sha3` copies at most 32 bytes. `blake2_f` and `mod_exp` leave the output
+  unchanged on `-1` and preserve oversized tails on success.
 - `{ "trap": kind }`: the call aborts the transaction.
   - `access_violation`: a span reaches outside linear memory, or the module has no memory.
   - `aliasing`: two non-empty spans that the function forbids to overlap do overlap.
@@ -102,6 +154,52 @@ someone confirms them.
 
 ## Generated files
 
+Regenerate the draft-2 files offline from the repository root:
+
+```sh
+dir=crates/core/antelope-chain/tests/fixtures/host-vectors
+node tools/host-vectors/gen_hashes.mjs "$dir"
+node tools/host-vectors/gen_blake2_modexp.mjs "$dir"
+node tools/host-vectors/gen_recover_key.mjs "$dir"
+node tools/host-vectors/gen_k1_recover.mjs "$dir"
+node tools/host-vectors/gen_bn254.mjs "$dir"
+node tools/host-vectors/gen_bls.mjs "$dir"
+```
+
+The hash generator checks `node:crypto` against published short messages and
+uses separate Keccak answers. The arithmetic generator uses [EIP-152](https://eips.ethereum.org/EIPS/eip-152)
+compression vectors and checks a BigInt modular exponentiation oracle against
+[EIP-198](https://eips.ethereum.org/EIPS/eip-198). Spring-specific memory, flag
+and size rules are identified separately in each file's `sources`.
+
+The legacy recovery imports take a fixed digest pointer and FC-encoded signatures
+and keys. A K1 or R1 key needs 34 bytes: a variant tag and 33 compressed bytes.
+Run these two files before `WEBAUTHN_KEY` activation, with two supported key
+types. Unlike unknown variant 3, the WebAuthn signature and key (variant 2)
+decode successfully but are not yet permitted. The generator verifies the
+assertion against its matching R1 point before encoding it.
+
+In contrast, `k1_recover` takes the signature first and returns a 65-byte
+uncompressed key even when the header has the compression bit set. Its vectors
+combine Spring's published answer with SEC 1 recovery identities. Zero digest
+and equal scalars let the generator check both high-X recovery IDs using only
+point decompression, independent of the implementation under test.
+
+The BN254 cases combine Spring's known answers and EIP-196/197 with explicit
+field, scalar and subgroup boundaries. In particular, the pairing cases
+distinguish a well-formed product different from one (`1`) from a malformed
+input (`-1`). The generator derives an on-twist G2 point outside the subgroup
+independently of the host library.
+
+The BLS12-381 files use Spring's little-endian encodings. Unlike `alt_bn128_pair`,
+`bls_pairing` writes a 576-byte Fp12 element, not a boolean. Every BLS result
+span must have exactly the specified size: an extra byte fails as well as a
+missing one. All failures returning `-1` must leave the entire output unchanged.
+The generator combines [Spring's known answers](https://github.com/AntelopeIO/spring/blob/e6a99f68b/unittests/bls_primitives_tests.cpp)
+with BigInt field arithmetic, group identities and pairing cancellation.
+The G1 tests use the order-three point `(0, 2)` to distinguish Spring's on-curve
+check from a prime-order subgroup check.
+
 `ed25519_verify.json` is written by `tools/host-vectors/gen_ed25519.mjs`, which needs
 no dependency and no network:
 
@@ -125,3 +223,36 @@ each one:
   runtime's built-in verifier gives the other answer than the expected outcome. An
   implementation that verifies with a library of that kind will differ on these
   cases, and a difference here is a consensus difference.
+
+The following files are also written by deterministic, zero-dependency generators under
+`tools/host-vectors/` (no network, no secret material emitted to JSON):
+
+    bun tools/host-vectors/gen_lms.mjs <output.json>
+    bun tools/host-vectors/gen_bip340.mjs <output.json>
+    bun tools/host-vectors/gen_ed25519_batch.mjs <output.json>
+
+- `gen_lms.mjs` embeds and verifies RFC 8554 Appendix F Test Case 1 (`H5_W8 x H5_W8`) and
+  Test Case 2 (`H10_W4 x H5_W8`, plus its extracted top-level `LMS H10_W4` signature), and
+  implements RFC 8554 SHA-256 LMS (`H5`, `H10`, `H15`, `H20`, `H25` — typecodes `5..=9`;
+  `LMOTS_SHA256_N32_W4`/`W8` — typecodes `3`/`4`, plus genuine self-consistent `W1`/`W2`
+  signatures rejected as unsupported parameters) and 2-level HSS (`L = 2`, `Nspk = 1`) directly
+  over `node:crypto` SHA-256. In addition to raw RFC 8554 signatures, `env.lms_verify` accepts
+  the Antelope wire convention `key_hint(32) || raw_sig` where `key_hint = SHA-256(pk)`; those
+  cases are tagged `wire` and sourced under `wire-hint` (`observed`).
+- `gen_bip340.mjs` implements secp256k1 and BIP-340 in pure BigInt, verifies all 19
+  official BIP-340 test vectors (`0..=18`), and self-checks every case.
+- `gen_ed25519_batch.mjs` computes every expected outcome via an independent pure-BigInt
+  RFC 8032 strict verifier cross-checked byte-for-byte against `node:crypto` Ed25519. It
+  covers framing/limit boundaries (`max_batch_items = 128`, `max_batch_bytes = 262144`,
+  `max_message_size = 65536`), canonical RFC 8032 point decoding, mixed-order fallback,
+  and batch-verification attacks (`S + L`, error-cancelling pairs, torsion-cancelling pairs,
+  and a single bad item buried in a 16-item batch). Consensus invariant: for every well-framed
+  in-cap batch, **the batch result equals the logical AND of `env.ed25519_verify` on each item**
+  (and rejects non-canonical point encodings).
+- `fndsa_verify.json` holds deterministic **Draft FIPS 206** (`FN-DSA-512` `logn = 9`, 897 B pk /
+  666 B raw sig; `FN-DSA-1024` `logn = 10`, 1,793 B pk / 1,280 B raw sig) vectors generated via
+  Thomas Pornin's `fn-dsa 0.4.0` crate in **pure raw mode with empty domain context**
+  (`DOMAIN_NONE`, `HASH_ID_RAW` — no pre-hashing, no context string). Like `env.lms_verify`,
+  `env.fndsa_verify` also accepts Antelope's `key_hint(32) || raw_sig` wire payload (`698` /
+  `1,312` B where `key_hint = SHA-256(pk)`). Cases are marked `observed` until confirmed
+  against a second Draft FIPS 206 implementation.

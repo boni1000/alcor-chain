@@ -1,7 +1,7 @@
-// alcor-chain: the host-function test vectors shared with antelope-rust (drafts 1 and 2 of the format).
+// alcor-chain: the host-function test vectors shared with antelope-rust (drafts 1 to 3 of the format).
 //
 // The files in unittests/test-data/host-vectors are copied, unchanged, from eosrio/antelope-rust commit
-// f440a21792cd20f4b56777bd5e3e7fc931f05387, crates/core/antelope-chain/tests/fixtures/host-vectors (MIT, LICENSE in
+// 2648dd0535464966cb3880593cff60fad5bc3514, crates/core/antelope-chain/tests/fixtures/host-vectors (MIT, LICENSE in
 // that folder). Their README.md there describes the format. This runner follows its rules:
 //  1. a file whose schema_version it does not know is refused;
 //  2. it runs on the runtime the test is started with (--eos-vm, --eos-vm-jit, --eos-vm-oc) and checks that this is
@@ -23,11 +23,22 @@
 // spans touching), and packed downwards so that the last one ends at the end of memory. The outcome must not
 // depend on the choice.
 //
-// Calls run in a speculative (pending) block, so a case marked applies_to "speculative" holds here, and one marked
-// "block_validation" is refused. A chain starts with PREACTIVATE_FEATURE only, plus the feature the file names:
-// recover_key.json and assert_recover_key.json need a chain without WEBAUTHN_KEY.
+// Calls run in a speculative (pending) block, as a producer runs them. A case marked applies_to "block_validation"
+// runs the other way: the runner builds and signs a block that contains the call, and a second node, which did not
+// produce it, has to apply it (run_call_in_signed_block).
+//
+// A chain starts with PREACTIVATE_FEATURE only, plus the feature that brings the function and, for a file with
+// requires_feature, that one. recover_key.json and assert_recover_key.json need a chain without WEBAUTHN_KEY, the
+// two _webauthn files one with it.
+//
+// A case with chain_settings is run only if this node has those settings. The others are counted as skipped, neither
+// as passed nor as failed.
 
+#include <eosio/chain/account_object.hpp>
+#include <eosio/chain/action_receipt.hpp>
 #include <eosio/chain/genesis_intrinsics.hpp>
+#include <eosio/chain/global_property_object.hpp>
+#include <eosio/chain/merkle_legacy.hpp>
 #include <eosio/chain/protocol_feature_manager.hpp>
 #include <eosio/testing/tester.hpp>
 
@@ -63,7 +74,8 @@ const std::map<std::string, std::string> pinned_files = {
    {"alt_bn128_add.json",       "86da91506c203b7442dfd328283e74c12aded9111cb52a1432ef085abdf58882"},
    {"alt_bn128_mul.json",       "5b4f6368062995c8728d97086ce87e9df8cefe23a450dcc8fd931c38a13a5a19"},
    {"alt_bn128_pair.json",      "866e683ee1f3e57abd0904fc2d859739a9416db046316e0350d723f9ce2a4206"},
-   {"assert_recover_key.json",  "4237d0c8152f40fac90f6de74466daac46383ccba60509591b7ee9988ac4f9ce"},
+   {"assert_recover_key.json",  "b65bf3cdd14d044114bc98bd120b3a41c36065016d7c046fb914151f146eebed"},
+   {"assert_recover_key_webauthn.json", "8d5ce59f88005c4e361828891e604b3a738ed539ff14fb6fd45b71587411065c"},
    {"assert_ripemd160.json",    "c44f3d9c3807454219e333c1cebaa4e31257c9d6bf4f210f73f00b022463476c"},
    {"assert_sha1.json",         "0f5a4ef1143a18287c9ce0655207dfaff5e124c316e47c64c3624f0559383596"},
    {"assert_sha256.json",       "38dc6a16568c9f10cc2542c303f9b408cc2788af7fbdc6922aea44a7460bf494"},
@@ -74,16 +86,17 @@ const std::map<std::string, std::string> pinned_files = {
    {"bls_fp_mul.json",          "82278e0bf646ef6c0ca8e8486c6c81462f8bcc7ecf92ace3a32d7b36f97bb4a1"},
    {"bls_g1_add.json",          "ea2d72e9d6065dcbbd6d37aa1b4a480839bfd48eff14ab55bbc8ae383985d8ff"},
    {"bls_g1_map.json",          "226d84742484e6210ce29e8b790b330ea94c5d68309af27b9585ec5adb940a79"},
-   {"bls_g1_weighted_sum.json", "5a4faf07d7c86712b86f5756993ddc56526effe987ae5ee99117fd7f82ce7c45"},
+   {"bls_g1_weighted_sum.json", "f71b1ebda05680ca62f2d7ad7975157c45bf7518a309e7d0105071cc6d8106d3"},
    {"bls_g2_add.json",          "63de2d563c90c96139885fb8294bdfd32d5e12a09202135708b233e3fc6bdabf"},
    {"bls_g2_map.json",          "9238987934c78e5cfa5480b25714887c86771889e7117ee1ff02e373a1c46698"},
-   {"bls_g2_weighted_sum.json", "b703c7b0b354d857c75776eff3f4b4fb77be4729c08e3748347a451185218462"},
-   {"bls_pairing.json",         "abbd82b9068943eae918082bd94aac05cc830ec05a5e5b283fb4de16a6fe6f2b"},
+   {"bls_g2_weighted_sum.json", "7709e7549142675e291bd548bfbb8de75953689bd38ad2f6aff0139a4d039e33"},
+   {"bls_pairing.json",         "cc8bd819c8bacd800dc91c3cd57607a77e1f2ba1108f259f185cd57c02f27284"},
    {"ed25519_verify.json",      "4cdd6d9b4f7e285ba705389eacda0f223a2258be9009cd53ff20d773f40e9400"},
    {"k1_recover.json",          "b6ba14596f050de75771202fac2f5e07efe0763e9fa778abc2722690924f9925"},
    {"mldsa_verify.json",        "a0923aebcd584a1d7a712967250ed61c61f884162dd9ed74914ee9acd7988beb"},
-   {"mod_exp.json",             "2a301b7015b9ca85b8f03a0b591fede5a920718526b008429e695269fecab028"},
-   {"recover_key.json",         "80f0dfd857cacca596fbf4e95428c67c4afbe90f8bb41f70a77cdbbc286b1cc6"},
+   {"mod_exp.json",             "52cad4f0bade3217c89e79d3c0634ab0969b59e40875d8067afce28f1946322a"},
+   {"recover_key.json",         "88a0b605d7812363ad7ad59ddba4789417dd52fe2c03bd8a8b9042e4f6943a7b"},
+   {"recover_key_webauthn.json", "efa0102c15faa443e7c3ed9882ce16a4757b340deb83f18676138a1ec544bf35"},
    {"ripemd160.json",           "ee471b9240d62f6ce81e4fd0b093e5644fdc91e5ac5013e5df3f7e1acc60d3e1"},
    {"sha1.json",                "1d60ee7ebdbdeac9c9adc601d83cc79ab5f020050f6903847e60b7f48c3ec28b"},
    {"sha256.json",              "4598251733b3bda501227deab42e82431a514b0c71dcc6bcbb613db6f77de546"},
@@ -129,6 +142,33 @@ const std::map<std::string, host_function> host_functions = {
    {"bls_fp_mod",          {4, true, bls_primitives}},
    {"bls_fp_mul",          {6, true, bls_primitives}},
    {"bls_fp_exp",          {6, true, bls_primitives}},
+};
+
+// Files named after something more than their function. Every other file is <function>.json.
+const std::map<std::string, std::string> second_files = {
+   {"recover_key_webauthn.json",        "recover_key"},
+   {"assert_recover_key_webauthn.json", "assert_recover_key"},
+};
+std::string function_of(const std::string& file_name) {
+   const auto it = second_files.find(file_name);
+   return it != second_files.end() ? it->second : file_name.substr(0, file_name.size() - 5);
+}
+
+// The features a file may name in requires_feature.
+const std::map<std::string, builtin_protocol_feature_t> required_features = {
+   {"WEBAUTHN_KEY", builtin_protocol_feature_t::webauthn_key},
+};
+
+// The rules in which chains differ (chain_settings), their possible values, and the one this node has.
+// bls_count_size_check: bls_g1_weighted_sum, bls_g2_weighted_sum and bls_pairing compare the sizes of their spans with
+// a 64-bit product (bls_count_overflow in bls_primitives_tests.cpp). With a 32-bit product this must say wrapping_u32,
+// and the runs belong on a throwaway machine: some of those cases reserve memory for 2^27 elements, and a node that
+// cannot do that ends its process.
+const std::map<std::string, std::set<std::string>> chain_setting_values = {
+   {"bls_count_size_check", {"checked_u64", "wrapping_u32"}},
+};
+const std::map<std::string, std::string> this_node_settings = {
+   {"bls_count_size_check", "checked_u64"},
 };
 
 struct vector_file_error : std::runtime_error {
@@ -261,11 +301,18 @@ struct expect_spec {
 };
 
 struct vector_case {
-   std::string            id, source, source_kind;
-   memory_spec            memory;
-   std::vector<arg_input> inputs; // in argument order
-   expect_spec            expect;
+   std::string                        id, source, source_kind;
+   bool                               in_signed_block = false; // applies_to block_validation
+   std::map<std::string, std::string> chain_settings;          // empty: holds under every setting
+   memory_spec                        memory;
+   std::vector<arg_input>             inputs; // in argument order
+   expect_spec                        expect;
 };
+
+bool for_this_node(const vector_case& c) {
+   return std::all_of(c.chain_settings.begin(), c.chain_settings.end(),
+                      [](const auto& s) { return this_node_settings.at(s.first) == s.second; });
+}
 
 struct vector_file {
    std::string                        function, module;
@@ -273,6 +320,7 @@ struct vector_file {
    std::vector<std::string>           params;
    bool                               is_void = false;
    std::string                        activation_kind, feature_name, feature_digest, before;
+   std::string                        required_name, required_digest; // requires_feature; empty: none
    std::vector<arg_spec>              args;
    std::map<std::string, std::string> source_kinds;
    std::vector<vector_case>           cases;
@@ -282,13 +330,14 @@ const std::set<std::string> source_kind_names = {"standard", "oracle", "rule", "
 
 vector_file load(const fc::variant& root) {
    const auto& top = object_at(root, "file");
-   check_keys(top, {"$schema", "schema_version", "function", "module", "signature", "activation", "args", "memory",
-                    "limits", "blobs", "sources", "cases"},
+   check_keys(top, {"$schema", "schema_version", "function", "module", "signature", "activation", "requires_feature",
+                    "args", "memory", "limits", "blobs", "sources", "cases"},
               {"schema_version", "function", "signature", "activation", "args", "memory", "sources", "cases"}, "file");
    vector_file f;
    f.schema_version = integer_at(top["schema_version"], "schema_version");
-   require(f.schema_version == 1 || f.schema_version == 2, "schema_version: this runner knows versions 1 and 2 only");
-   const bool v2 = f.schema_version == 2;
+   require(f.schema_version >= 1 && f.schema_version <= 3, "schema_version: this runner knows versions 1 to 3 only");
+   const bool v2 = f.schema_version >= 2;
+   const bool v3 = f.schema_version >= 3;
    f.function = string_at(top["function"], "function");
    f.module   = top.contains("module") ? string_at(top["module"], "module") : "env";
 
@@ -316,6 +365,16 @@ vector_file load(const fc::variant& root) {
    } else {
       require(f.activation_kind == "genesis", "activation.kind: unknown value \"" + f.activation_kind + "\"");
       check_keys(act, {"kind", "note"}, {"kind"}, "activation");
+   }
+
+   if (top.contains("requires_feature")) {
+      require(v3, "requires_feature: needs schema_version 3");
+      const auto& rf = object_at(top["requires_feature"], "requires_feature");
+      check_keys(rf, {"feature_name", "feature_digest"}, {"feature_name", "feature_digest"}, "requires_feature");
+      f.required_name   = string_at(rf["feature_name"], "requires_feature.feature_name");
+      f.required_digest = string_at(rf["feature_digest"], "requires_feature.feature_digest");
+      require(required_features.count(f.required_name), "requires_feature: this runner does not know \"" + f.required_name + "\"");
+      require(hex_at(rf["feature_digest"], "requires_feature.feature_digest").size() == 32, "requires_feature.feature_digest: must be 32 bytes");
    }
 
    require(top["args"].is_array() && top["args"].get_array().size() >= 1, "args: must be a non-empty array");
@@ -377,7 +436,8 @@ vector_file load(const fc::variant& root) {
    std::set<std::string> ids;
    for (const auto& cv : top["cases"].get_array()) {
       const auto& c = object_at(cv, "cases[]");
-      check_keys(c, {"id", "description", "tags", "applies_to", "memory", "inputs", "expect", "source"}, {"id", "inputs", "expect", "source"}, "cases[]");
+      check_keys(c, {"id", "description", "tags", "applies_to", "chain_settings", "memory", "inputs", "expect", "source"},
+                 {"id", "inputs", "expect", "source"}, "cases[]");
       vector_case vc;
       vc.id = string_at(c["id"], "cases[].id");
       const std::string where = "case " + vc.id;
@@ -392,8 +452,21 @@ vector_file load(const fc::variant& root) {
       }
       if (c.contains("applies_to")) {
          require(v2, where + ".applies_to: needs schema_version 2");
-         require(string_at(c["applies_to"], where + ".applies_to") == "speculative",
-                 where + ".applies_to: this runner makes its calls in a speculative block only");
+         const auto& mode = string_at(c["applies_to"], where + ".applies_to");
+         require(mode == "speculative" || mode == "block_validation", where + ".applies_to: unknown value \"" + mode + "\"");
+         vc.in_signed_block = mode == "block_validation";
+      }
+      if (c.contains("chain_settings")) {
+         require(v3, where + ".chain_settings: needs schema_version 3");
+         const auto& settings = object_at(c["chain_settings"], where + ".chain_settings");
+         require(settings.size() >= 1, where + ".chain_settings: empty");
+         for (const auto& e : settings) {
+            const auto known = chain_setting_values.find(e.key());
+            require(known != chain_setting_values.end(), where + ".chain_settings: unknown setting \"" + e.key() + "\"");
+            const auto& value = string_at(e.value(), where + ".chain_settings." + e.key());
+            require(known->second.count(value), where + ".chain_settings." + e.key() + ": unknown value \"" + value + "\"");
+            vc.chain_settings[e.key()] = value;
+         }
       }
       vc.source = string_at(c["source"], where + ".source");
       const auto sk = f.source_kinds.find(vc.source);
@@ -690,39 +763,53 @@ std::string memory_difference(const std::string& printed_hex, const bytes& expec
           ", expected 0x" + expected_hex.substr(2 * first, 2) + ")";
 }
 
+signed_transaction call_transaction(base_tester& t, name account, const call_plan& p) {
+   signed_transaction trx;
+   trx.actions.emplace_back(vector<permission_level>{{account, config::active_name}}, account, "call"_n, p.before);
+   t.set_transaction_headers(trx);
+   trx.sign(t.get_private_key(account, "active"), t.get_chain_id());
+   return trx;
+}
+
+outcome returned_as_expected(const expect_spec& expected, const std::string& console, const call_plan& p) {
+   BOOST_REQUIRE(expected.returns()); // when a trap is expected the contract always asserts
+   outcome o;
+   o.returned = true;
+   o.ret      = expected.ret;
+   o.memory   = memory_difference(console, p.after);
+   return o;
+}
+
+// what the call did, from the exception that ended its transaction
+outcome outcome_of(const fc::exception& e) {
+   const auto msg = e.top_message();
+   const std::string code_prefix = "assertion failure with error code: ";
+   outcome o;
+   if (e.code() == eosio_assert_code_exception::code_value && msg.rfind(code_prefix, 0) == 0) {
+      // the contract's report: the result as an unsigned 32-bit number, or void_code
+      const auto code = std::stoull(msg.substr(code_prefix.size()));
+      o.returned = true;
+      if (code != void_code)
+         o.ret = int64_t(int32_t(uint32_t(code)));
+      return o;
+   }
+   // the chain refused the transaction, or a limit of the test chain ended the call: not an outcome of the function
+   const auto family = e.code() / 10000;
+   BOOST_REQUIRE_MESSAGE(family != transaction_exception::code_value / 10000 && family != resource_exhausted_exception::code_value / 10000,
+                         "the call did not run to its end: " << e.name() << ": " << msg);
+   o.message = std::string(e.name()) + ": " + msg;
+   o.trap = msg.rfind("access violation", 0) == 0 ? "access_violation" : msg == "pointers not allowed to alias" ? "aliasing" : "other";
+   return o;
+}
+
 outcome run_call(validating_tester& t, name account, const call_plan& p, const expect_spec& expected) {
    try {
       BOOST_REQUIRE(t.control->is_speculative_block());
-      signed_transaction trx;
-      trx.actions.emplace_back(vector<permission_level>{{account, config::active_name}}, account, "call"_n, p.before);
-      t.set_transaction_headers(trx);
-      trx.sign(t.get_private_key(account, "active"), t.get_chain_id());
+      auto trx = call_transaction(t, account, p);
       const auto trace = t.push_transaction(trx);
-      BOOST_REQUIRE(expected.returns()); // when a trap is expected the contract always asserts
-      outcome o;
-      o.returned = true;
-      o.ret      = expected.ret;
-      o.memory   = memory_difference(trace->action_traces.at(0).console, p.after);
-      return o;
+      return returned_as_expected(expected, trace->action_traces.at(0).console, p);
    } catch (const fc::exception& e) {
-      const auto msg = e.top_message();
-      const std::string code_prefix = "assertion failure with error code: ";
-      outcome o;
-      if (e.code() == eosio_assert_code_exception::code_value && msg.rfind(code_prefix, 0) == 0) {
-         // the contract's report: the result as an unsigned 32-bit number, or void_code
-         const auto code = std::stoull(msg.substr(code_prefix.size()));
-         o.returned = true;
-         if (code != void_code)
-            o.ret = int64_t(int32_t(uint32_t(code)));
-         return o;
-      }
-      // the chain refused the transaction, or a limit of the test chain ended the call: not an outcome of the function
-      const auto family = e.code() / 10000;
-      BOOST_REQUIRE_MESSAGE(family != transaction_exception::code_value / 10000 && family != resource_exhausted_exception::code_value / 10000,
-                            "the call did not run to its end: " << e.name() << ": " << msg);
-      o.message = std::string(e.name()) + ": " + msg;
-      o.trap = msg.rfind("access violation", 0) == 0 ? "access_violation" : msg == "pointers not allowed to alias" ? "aliasing" : "other";
-      return o;
+      return outcome_of(e);
    }
 }
 
@@ -740,7 +827,7 @@ std::string runtime_name(wasm_interface::vm_type v) {
 }
 
 // Rule 2: the runtime asked for on the command line is the one the chain runs, with no OC tier-up.
-std::string checked_runtime(const validating_tester& t) {
+std::string checked_runtime(const base_tester& t) {
    const auto& cfg = t.get_config();
    BOOST_REQUIRE(cfg.eosvmoc_tierup == wasm_interface::vm_oc_enable::oc_none);
    const auto name = runtime_name(cfg.wasm_runtime);
@@ -752,8 +839,17 @@ std::string checked_runtime(const validating_tester& t) {
 
 const name account = "hostvec"_n;
 
+// The feature a file requires besides the one that brings the function, matched by name and digest with this node's.
+builtin_protocol_feature_t required_feature(const protocol_feature_manager& pfm, const vector_file& f) {
+   const auto feature = required_features.at(f.required_name);
+   require(f.required_name == builtin_protocol_feature_codename(feature), "requires_feature: this node has another name for it");
+   const auto digest = pfm.get_builtin_digest(feature);
+   require(digest && f.required_digest == digest->str(), "requires_feature: not the digest " + f.required_name + " has on this node");
+   return feature;
+}
+
 // Checks the file's description of the function against this node, and readies a chain on which it can be called.
-void prepare_chain(validating_tester& t, const vector_file& f) {
+void prepare_chain(base_tester& t, const vector_file& f) {
    const auto fn = host_functions.find(f.function);
    BOOST_REQUIRE_MESSAGE(fn != host_functions.end(), "no host function " << f.function << " in this node's table");
    BOOST_REQUIRE_EQUAL(f.module, "env");
@@ -784,40 +880,150 @@ void prepare_chain(validating_tester& t, const vector_file& f) {
       BOOST_REQUIRE(std::any_of(genesis_intrinsics.begin(), genesis_intrinsics.end(),
                                 [&](const char* n) { return f.function == n; }));
    }
+
+   if (!f.required_name.empty()) {
+      const auto feature = required_feature(t.control->get_protocol_feature_manager(), f);
+      BOOST_REQUIRE(!t.control->is_builtin_activated(feature));
+      t.preactivate_builtin_protocol_features({feature});
+      t.produce_block();
+      BOOST_REQUIRE(t.control->is_builtin_activated(feature));
+   }
+}
+
+// The call as part of a block that another node signed. mod_exp has limits that hold only while a node builds a block
+// (or tries a transaction); a node must accept a signed block in which they are exceeded. No node of this software
+// would produce such a block, so the runner makes it from an empty one: it adds the transaction, computes the two
+// merkle roots the call changes, and signs the header again. A follower that has every block before it, and has never
+// seen the transaction, then applies it. The follower refuses the block if anything the runner computed is not what
+// the follower gets, so an accepted block means the call ran there and returned what the contract expects.
+outcome run_call_in_signed_block(const vector_file& f, const call_plan& p, const expect_spec& expected) {
+   tester producer(setup_policy::preactivate_feature_and_new_bios);
+   checked_runtime(producer);
+   prepare_chain(producer, f);
+   producer.set_code(account, wast_for(f, p, expected).c_str());
+   producer.produce_block();
+
+   tester follower(setup_policy::none);
+   checked_runtime(follower);
+   while (follower.control->head().block_num() < producer.control->head().block_num())
+      follower.push_block(producer.control->fetch_block_by_number(follower.control->head().block_num() + 1));
+   BOOST_REQUIRE_EQUAL(follower.control->head().id(), producer.control->head().id());
+
+   const auto trx = call_transaction(producer, account, p);
+
+   // the empty block, which the follower never gets; afterwards the producer's state is the one the call starts from
+   const auto empty = producer.produce_block();
+   BOOST_REQUIRE(empty->transactions.empty());
+   producer.control->abort_block();
+   const auto& db = producer.control->db();
+   // its only action is onblock, so its action_mroot is the digest of that action's receipt
+   BOOST_REQUIRE_EQUAL(db.get<dynamic_global_property_object>().global_action_sequence,
+                       follower.control->db().get<dynamic_global_property_object>().global_action_sequence + 1);
+
+   // the receipt of the call
+   BOOST_REQUIRE(!producer.control->is_builtin_activated(builtin_protocol_feature_t::action_return_value));
+   const auto&    meta = db.get<account_metadata_object, by_name>(account);
+   action_receipt call_receipt;
+   call_receipt.receiver               = account;
+   call_receipt.act_digest             = digest_type::hash(trx.actions.at(0));
+   call_receipt.global_sequence        = db.get<dynamic_global_property_object>().global_action_sequence + 1;
+   call_receipt.recv_sequence          = meta.recv_sequence + 1;
+   call_receipt.auth_sequence[account] = meta.auth_sequence + 1;
+   call_receipt.code_sequence          = meta.code_sequence;
+   call_receipt.abi_sequence           = meta.abi_sequence;
+
+   // the receipt of the transaction; NET as in transaction_context::init_for_input_trx
+   const packed_transaction packed(trx, packed_transaction::compression_type::none);
+   const auto&              cfg = producer.control->get_global_properties().configuration;
+   uint64_t                 prunable = packed.get_prunable_size();
+   if (cfg.context_free_discount_net_usage_den > 0 && cfg.context_free_discount_net_usage_num < cfg.context_free_discount_net_usage_den)
+      prunable = (prunable * cfg.context_free_discount_net_usage_num + cfg.context_free_discount_net_usage_den - 1) / cfg.context_free_discount_net_usage_den;
+   transaction_receipt receipt(packed);
+   receipt.cpu_usage_us    = base_tester::DEFAULT_BILLED_CPU_TIME_US;
+   receipt.net_usage_words = uint32_t((cfg.base_per_transaction_net_usage + packed.get_unprunable_size() + prunable + 7) / 8);
+
+   auto b = empty->clone();
+   b->transaction_mroot = calculate_merkle_legacy({receipt.digest()});
+   b->action_mroot      = calculate_merkle_legacy({empty->action_mroot, digest_type::hash(call_receipt)});
+   b->transactions.push_back(std::move(receipt));
+   const auto head          = producer.control->head_block_state_legacy();
+   const auto header_bmroot = digest_type::hash(std::make_pair(b->digest(), head->blockroot_merkle.get_root()));
+   const auto sig_digest    = digest_type::hash(std::make_pair(header_bmroot, head->pending_schedule.schedule_hash));
+   b->producer_signature    = producer.get_private_key(b->producer, "active").sign(sig_digest);
+   const auto signed_b      = signed_block::create_signed_block(std::move(b));
+
+   bool        applied = false, speculative = false;
+   std::string console;
+   auto        connection = follower.control->applied_transaction().connect(
+      [&, id = trx.id()](std::tuple<const transaction_trace_ptr&, const packed_transaction_ptr&> x) {
+         const auto& trace = std::get<0>(x);
+         if (trace->id != id)
+            return;
+         applied     = true;
+         speculative = follower.control->is_speculative_block();
+         if (!trace->except)
+            console = trace->action_traces.at(0).console;
+      });
+   try {
+      follower.push_block(signed_b);
+   } catch (const fc::exception& e) {
+      BOOST_REQUIRE_MESSAGE(applied, "the block was refused before the call: " << e.to_detail_string());
+      BOOST_REQUIRE(!speculative);
+      BOOST_REQUIRE_MESSAGE(e.code() / 10000 != block_validate_exception::code_value / 10000,
+                            "the block was refused, not the call: " << e.to_detail_string());
+      return outcome_of(e);
+   }
+   BOOST_REQUIRE(applied && !speculative);
+   BOOST_REQUIRE_EQUAL(follower.control->head().id(), signed_b->calculate_id());
+   return returned_as_expected(expected, console, p);
 }
 
 void run_file(const std::string& file_name) {
    const auto f = load(read_pinned(file_name));
-   BOOST_REQUIRE_EQUAL(file_name, f.function + ".json");
+   BOOST_REQUIRE_EQUAL(function_of(file_name), f.function);
+   const auto label = file_name.substr(0, file_name.size() - 5); // two files can be about one function
 
    validating_tester t({}, nullptr, setup_policy::preactivate_feature_and_new_bios);
    const auto runtime = checked_runtime(t);
    prepare_chain(t, f);
 
    std::map<std::string, std::pair<size_t, size_t>> by_source_kind; // calls passed, calls run
-   size_t cases_passed = 0, calls = 0;
+   size_t cases_passed = 0, skipped = 0, calls = 0;
    std::string current_wast;
    for (const auto& c : f.cases) {
+      if (!for_this_node(c)) {
+         std::string settings;
+         for (const auto& [setting, value] : c.chain_settings)
+            settings += " " + setting + "=" + value;
+         BOOST_TEST_MESSAGE("skipped " << runtime << " " << label << " " << c.id << ": only for a chain with" << settings);
+         ++skipped;
+         continue;
+      }
       bool has_placed = false;
       for (size_t i = 0; i < f.args.size(); ++i)
          has_placed |= f.args[i].is_span() && !c.inputs[i].ptr;
       std::vector<std::string> layouts = has_placed ? std::vector<std::string>{"low", "high"} : std::vector<std::string>{"explicit"};
       bool case_ok = true;
       for (const auto& layout : layouts) {
-         BOOST_TEST_CONTEXT(runtime << " / " << f.function << " / " << c.id << " / " << layout) {
+         BOOST_TEST_CONTEXT(runtime << " / " << label << " / " << c.id << " / " << layout) {
             const auto p = plan(f, c, layout);
-            const auto wast = wast_for(f, p, c.expect);
-            if (wast != current_wast) {
-               t.set_code(account, wast.c_str());
-               current_wast = wast;
+            outcome o;
+            if (c.in_signed_block) {
+               o = run_call_in_signed_block(f, p, c.expect); // on chains of its own
+            } else {
+               const auto wast = wast_for(f, p, c.expect);
+               if (wast != current_wast) {
+                  t.set_code(account, wast.c_str());
+                  current_wast = wast;
+               }
+               // every call in a block of its own: the two layouts of a case send the same action data, and a
+               // contract may be set again later, so the same transaction must not repeat within a block
+               t.produce_block();
+               o = run_call(t, account, p, c.expect);
             }
-            // every call in a block of its own: the two layouts of a case send the same action data, and a
-            // contract may be set again later, so the same transaction must not repeat within a block
-            t.produce_block();
-            const auto o  = run_call(t, account, p, c.expect);
             const bool ok = matches(c.expect, o);
-            BOOST_TEST_MESSAGE("case " << runtime << " " << f.function << " " << c.id << " [" << layout << ", " << c.source_kind
-                               << "]: expected " << describe(c.expect) << ", got " << describe(o) << (ok ? "" : "  <-- DIFFERENT"));
+            BOOST_TEST_MESSAGE("case " << runtime << " " << label << " " << c.id << " [" << layout << ", " << c.source_kind
+                               << (c.in_signed_block ? ", signed block" : "") << "]: expected " << describe(c.expect) << ", got " << describe(o) << (ok ? "" : "  <-- DIFFERENT"));
             BOOST_CHECK_MESSAGE(ok, "expected " << describe(c.expect) << ", got " << describe(o));
             auto& k = by_source_kind[c.source_kind];
             k.first += ok;
@@ -833,8 +1039,8 @@ void run_file(const std::string& file_name) {
    for (const auto& [kind, n] : by_source_kind)
       summary << " " << kind << " " << n.first << "/" << n.second;
    BOOST_TEST_MESSAGE("summary " << runtime << " " << file_name << ": " << cases_passed << " of " << f.cases.size()
-                      << " cases as expected, " << calls << " calls; calls by source kind:" << summary.str());
-   BOOST_CHECK_EQUAL(cases_passed, f.cases.size());
+                      << " cases as expected, " << skipped << " skipped, " << calls << " calls; calls by source kind:" << summary.str());
+   BOOST_CHECK_EQUAL(cases_passed + skipped, f.cases.size());
 }
 
 // a changed copy of a loaded file, for the loader tests
@@ -882,6 +1088,8 @@ HOST_VECTOR_FILE(assert_sha512)
 HOST_VECTOR_FILE(assert_ripemd160)
 HOST_VECTOR_FILE(recover_key)
 HOST_VECTOR_FILE(assert_recover_key)
+HOST_VECTOR_FILE(recover_key_webauthn)
+HOST_VECTOR_FILE(assert_recover_key_webauthn)
 HOST_VECTOR_FILE(sha3)
 HOST_VECTOR_FILE(blake2_f)
 HOST_VECTOR_FILE(mod_exp)
@@ -901,9 +1109,9 @@ HOST_VECTOR_FILE(bls_fp_mul)
 HOST_VECTOR_FILE(bls_fp_exp)
 
 BOOST_AUTO_TEST_CASE(every_pinned_file_has_a_host_function) {
-   BOOST_CHECK_EQUAL(pinned_files.size(), host_functions.size());
+   BOOST_CHECK_EQUAL(pinned_files.size(), host_functions.size() + second_files.size());
    for (const auto& [file, hash] : pinned_files)
-      BOOST_CHECK_MESSAGE(host_functions.count(file.substr(0, file.size() - 5)), file);
+      BOOST_CHECK_MESSAGE(host_functions.count(function_of(file)), file);
 }
 
 // The runner sees a wrong expectation: each change below makes a passing case fail.
@@ -952,6 +1160,37 @@ BOOST_AUTO_TEST_CASE(runner_reports_wrong_expectations) try {
    }
 } FC_LOG_AND_RETHROW()
 
+// The same for a call in a signed block, and the same call is refused while a block is being built.
+BOOST_AUTO_TEST_CASE(runner_reports_wrong_expectations_in_signed_blocks) try {
+   const auto f  = load(read_pinned("mod_exp.json"));
+   const auto it = std::find_if(f.cases.begin(), f.cases.end(), [](const auto& c) { return c.id == "validation/exp-too-long"; });
+   BOOST_REQUIRE(it != f.cases.end() && it->in_signed_block && it->expect.returns());
+   const auto& c = *it;
+   auto run = [&](const std::function<void(expect_spec&, call_plan&)>& change) {
+      expect_spec e = c.expect;
+      auto        p = plan(f, c, "low");
+      change(e, p);
+      const auto o = run_call_in_signed_block(f, p, e);
+      BOOST_TEST_MESSAGE("expected " << describe(e) << ", got " << describe(o));
+      return matches(e, o);
+   };
+   BOOST_CHECK(run([](auto&, auto&) {}));
+   BOOST_CHECK(!run([](auto&, auto& p) { p.after[p.params[6]] ^= 1; }));          // the output byte
+   BOOST_CHECK(!run([](auto&, auto& p) { p.after[p.after.size() - 1] ^= 1; }));   // far from any span
+   BOOST_CHECK(!run([](auto& e, auto&) { e.ret = -1; }));
+   BOOST_CHECK(!run([](auto& e, auto&) { e = expect_spec{}; e.trap = "other"; })); // a trap, not a return
+
+   validating_tester t({}, nullptr, setup_policy::preactivate_feature_and_new_bios);
+   prepare_chain(t, f);
+   const auto p = plan(f, c, "low");
+   t.set_code(account, wast_for(f, p, c.expect).c_str());
+   t.produce_block();
+   const auto o = run_call(t, account, p, c.expect);
+   BOOST_TEST_MESSAGE("the same call in a speculative block: " << describe(o));
+   BOOST_CHECK(!o.returned && o.trap == "other");
+   BOOST_CHECK(o.message.rfind("subjective_block_production_exception", 0) == 0);
+} FC_LOG_AND_RETHROW()
+
 // Rules 1 and 4: the loader refuses an unknown schema_version, unknown fields, unknown blob and source names,
 // repeated ids, inputs that do not match the arguments, and hex that is not lowercase.
 BOOST_AUTO_TEST_CASE(loader_refuses_bad_files) try {
@@ -961,7 +1200,7 @@ BOOST_AUTO_TEST_CASE(loader_refuses_bad_files) try {
 
    {
       fc::mutable_variant_object top(root.get_object());
-      top["schema_version"] = 3;
+      top["schema_version"] = 4;
       BOOST_CHECK(refused(fc::variant(top)));
    }
    {
@@ -1033,9 +1272,10 @@ BOOST_AUTO_TEST_CASE(loader_refuses_bad_version_2_files) try {
    BOOST_CHECK(!refused(with_expect(mvo()("return", fc::variant())("outputs", mvo()("hash_val", hash)))));
    BOOST_CHECK(!refused(with_arg(1, "out_span", 32)));
    BOOST_CHECK(!refused(with_case_change(root, 0, [](auto& c) { c["applies_to"] = "speculative"; })));
+   BOOST_CHECK(!refused(with_case_change(root, 0, [](auto& c) { c["applies_to"] = "block_validation"; })));
 
    BOOST_CHECK(refused(with_top("schema_version", 1)));
-   BOOST_CHECK(refused(with_case_change(root, 0, [](auto& c) { c["applies_to"] = "block_validation"; })));
+   BOOST_CHECK(refused(with_case_change(root, 0, [](auto& c) { c["applies_to"] = "replay"; })));
    BOOST_CHECK(refused(with_input("hash_val", mvo()("ptr", 256)("len", 32))));                              // len on a fixed span
    BOOST_CHECK(refused(with_input("hash_val", mvo()("ptr", 256)("data", mvo()("hex", hash.substr(2))))));   // 31 bytes
    BOOST_CHECK(refused(with_input("data", mvo()("ptr", 256))));                                             // ptr alone, variable span
@@ -1047,6 +1287,52 @@ BOOST_AUTO_TEST_CASE(loader_refuses_bad_version_2_files) try {
    BOOST_CHECK(refused(with_expect(mvo()("return", fc::variant())("outputs", mvo()("hash_val", hash.substr(2))))));
    BOOST_CHECK(refused(with_expect(mvo()("return", fc::variant())("outputs", mvo()("hash_val", hash)("data", "00")))));
    BOOST_CHECK(refused(with_expect(mvo()("trap", "aliasing")("outputs", mvo()("hash_val", hash)))));
+} FC_LOG_AND_RETHROW()
+
+// The same for what version 3 added: requires_feature on a file, chain_settings on a case.
+BOOST_AUTO_TEST_CASE(loader_refuses_bad_version_3_files) try {
+   using mvo = fc::mutable_variant_object;
+   auto with_top = [](const fc::variant& root, const char* key, const fc::variant& v) {
+      mvo top(root.get_object());
+      top[key] = v;
+      return fc::variant(top);
+   };
+
+   const auto webauthn = read_pinned("recover_key_webauthn.json");
+   BOOST_REQUIRE(!refused(webauthn));
+   const std::string digest = webauthn["requires_feature"]["feature_digest"].get_string();
+   auto with_feature = [&](const fc::variant& v) { return with_top(webauthn, "requires_feature", v); };
+   BOOST_CHECK(!refused(with_feature(mvo()("feature_name", "WEBAUTHN_KEY")("feature_digest", digest))));
+   BOOST_CHECK(refused(with_top(webauthn, "schema_version", 2)));
+   BOOST_CHECK(refused(with_feature(mvo()("feature_name", "WEBAUTHN_KEY"))));
+   BOOST_CHECK(refused(with_feature(mvo()("feature_name", "SAVANNA")("feature_digest", digest))));
+   BOOST_CHECK(refused(with_feature(mvo()("feature_name", "WEBAUTHN_KEY")("feature_digest", digest.substr(2)))));
+   BOOST_CHECK(refused(with_feature(mvo()("feature_name", "WEBAUTHN_KEY")("feature_digest", digest)("note", ""))));
+   {
+      // a digest that is not this node's is found when the chain is readied
+      tester t(setup_policy::none);
+      const auto& pfm = t.control->get_protocol_feature_manager();
+      auto f = load(webauthn);
+      BOOST_CHECK(required_feature(pfm, f) == builtin_protocol_feature_t::webauthn_key);
+      f.required_digest[0] = f.required_digest[0] == '0' ? '1' : '0';
+      BOOST_CHECK_THROW(required_feature(pfm, f), vector_file_error);
+   }
+
+   const auto bls = read_pinned("bls_g1_weighted_sum.json");
+   auto with_settings = [&](int64_t version, const fc::variant& v) {
+      return with_case_change(with_top(bls, "schema_version", version), 0, [&](auto& c) { c["chain_settings"] = v; });
+   };
+   const auto checked  = with_settings(3, mvo()("bls_count_size_check", "checked_u64"));
+   const auto wrapping = with_settings(3, mvo()("bls_count_size_check", "wrapping_u32"));
+   BOOST_REQUIRE(!refused(checked) && !refused(wrapping));
+   BOOST_CHECK(for_this_node(load(checked).cases.at(0)));
+   BOOST_CHECK(!for_this_node(load(wrapping).cases.at(0))); // skipped
+   BOOST_CHECK(for_this_node(load(wrapping).cases.at(1)));  // a case without settings runs everywhere
+   BOOST_CHECK(refused(with_settings(2, mvo()("bls_count_size_check", "checked_u64"))));
+   BOOST_CHECK(refused(with_settings(3, mvo())));
+   BOOST_CHECK(refused(with_settings(3, mvo()("bls_count_size_check", "checked_u128"))));
+   BOOST_CHECK(refused(with_settings(3, mvo()("other_setting", "checked_u64"))));
+   BOOST_CHECK(refused(with_settings(3, "checked_u64")));
 } FC_LOG_AND_RETHROW()
 
 BOOST_AUTO_TEST_SUITE_END()

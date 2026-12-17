@@ -1,6 +1,6 @@
-# Host function test vectors (drafts 1 and 2)
+# Host function test vectors (drafts 1–3)
 
-One JSON file per host function, checked against `host-vectors.schema.json`. Each
+Each JSON file covers one host function and one feature configuration. Each
 implementation reads the same files in its own unit test. A case describes one call
 (arguments and linear memory) and the single outcome every implementation must produce.
 
@@ -9,7 +9,9 @@ implementation reads the same files in its own unit test. A case describes one c
 vendored here.
 
 Draft 2 adds fixed-width pointers, void success and execution-mode constraints.
-The six draft-1 files are unchanged. Use `schema_version: 2` for the new conventions below.
+Draft 3 adds `requires_feature` for calls that depend on features beyond import
+activation, and `chain_settings` on a case. Only the files that use either are
+`schema_version: 3`; older files keep their versions.
 
 ## Files
 
@@ -17,24 +19,28 @@ The six draft-1 files are unchanged. Use `schema_version: 2` for the new convent
 |---|---|---|---:|---|
 | `mldsa_verify.json` | `env.mldsa_verify` | `protocol_feature` (`MLDSA_VERIFY`) | 71 | `0` valid, `-1` invalid |
 | `ed25519_verify.json` | `env.ed25519_verify` | `genesis` (`alcor-testnet.toml`) | 58 | `0` valid, `-1` invalid |
-| `fndsa_verify.json` | `env.fndsa_verify` | `genesis` (`pq-devnet.toml`) | 46 | `1` valid, `0` invalid; `msg > 64 KiB` traps `other` |
-| `lms_verify.json` | `env.lms_verify` | `genesis` (`pq-devnet.toml`) | 55 | `1` valid, `0` invalid; msg/sig/pk caps trap `other` |
-| `bip340_verify.json` | `env.bip340_verify` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 54 | `0` valid, `-1` invalid |
-| `ed25519_verify_batch.json` | `env.ed25519_verify_batch` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 48 | `0` valid, `-1` invalid |
+| `fndsa_verify.json` | `env.fndsa_verify` | `genesis` (`pq-devnet.toml`) | 51 | `1` valid, `0` invalid; `msg > 64 KiB` traps `other` |
+| `lms_verify.json` | `env.lms_verify` | `genesis` (`pq-devnet.toml`) | 60 | `1` valid, `0` invalid; msg/sig/pk caps trap `other` |
+| `bip340_verify.json` | `env.bip340_verify` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 58 | `0` valid, `-1` invalid |
+| `ed25519_verify_batch.json` | `env.ed25519_verify_batch` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 54 | `0` valid, `-1` invalid |
+| `ed25519_point_add.json`, `secp256k1_point_add.json` | `env.<name>` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 36, 35 | `0` writes the point, `-1` invalid and output unchanged |
+| `ed25519_weighted_sum.json`, `secp256k1_weighted_sum.json` | `env.<name>` | `protocol_feature` (`MODERN_CRYPTO_V2`) | 42, 37 | as for the point additions |
 | `sha1`, `sha256`, `sha512`, `ripemd160` | `env.<name>` | `genesis` | 17 each | void, fixed digest output |
 | `assert_sha1`, `assert_sha256`, `assert_sha512`, `assert_ripemd160` | `env.<name>` | `genesis` | 19 each | void or mismatch trap |
 | `sha3.json` | `env.sha3` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 20 | void, SHA3-256 or Keccak-256 |
 | `blake2_f.json` | `env.blake2_f` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 18 | `0` success, `-1` invalid size |
-| `mod_exp.json` | `env.mod_exp` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 19 | `0` success, `-1` invalid size |
-| `recover_key.json` | `env.recover_key` | `genesis` | 35 | `34` packed K1/R1 key or trap |
-| `assert_recover_key.json` | `env.assert_recover_key` | `genesis` | 40 | void or mismatch/decode/activation trap |
+| `mod_exp.json` | `env.mod_exp` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 21 | `0` success, `-1` invalid size |
+| `recover_key.json` | `env.recover_key` | `genesis` | 36 | `34` packed K1/R1 key or trap |
+| `assert_recover_key.json` | `env.assert_recover_key` | `genesis` | 42 | void or mismatch/decode/activation trap |
+| `recover_key_webauthn.json` | `env.recover_key` | `genesis`, requires `WEBAUTHN_KEY` | 25 | full packed size, prefix copy or trap |
+| `assert_recover_key_webauthn.json` | `env.assert_recover_key` | `genesis`, requires `WEBAUTHN_KEY` | 25 | void or trap |
 | `k1_recover.json` | `env.k1_recover` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 25 | `0` success, `-1` failure |
 | `alt_bn128_add.json` | `env.alt_bn128_add` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 30 | `0` success, `-1` failure |
 | `alt_bn128_mul.json` | `env.alt_bn128_mul` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 33 | `0` success, `-1` failure |
 | `alt_bn128_pair.json` | `env.alt_bn128_pair` | `protocol_feature` (`CRYPTO_PRIMITIVES`) | 31 | `0` true, `1` false, `-1` invalid |
 | `bls_g1_add`, `bls_g2_add` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 24, 23 | `0` success, `-1` invalid |
-| `bls_g1_weighted_sum`, `bls_g2_weighted_sum` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 28, 27 | `0` success, `-1` invalid |
-| `bls_pairing.json` | `env.bls_pairing` | `protocol_feature` (`BLS_PRIMITIVES2`) | 24 | `0` writes Fp12, `-1` invalid |
+| `bls_g1_weighted_sum`, `bls_g2_weighted_sum` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 39, 38 | `0` success, `-1` invalid; draft 3, count cases per `bls_count_size_check` |
+| `bls_pairing.json` | `env.bls_pairing` | `protocol_feature` (`BLS_PRIMITIVES2`) | 35 | `0` writes Fp12, `-1` invalid; draft 3, count cases as for the weighted sums |
 | `bls_g1_map`, `bls_g2_map` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 17, 18 | `0` success, `-1` invalid |
 | `bls_fp_mod`, `bls_fp_mul`, `bls_fp_exp` | `env.<name>` | `protocol_feature` (`BLS_PRIMITIVES2`) | 19, 23, 24 | `0` success, `-1` invalid |
 
@@ -49,9 +55,16 @@ and the bytes left in memory after a trap.
 An unmarked case describes a consensus rule that holds in every execution mode.
 In draft 2, `applies_to: "speculative"` marks a local policy expectation, not a
 reason to reject a block. `applies_to: "block_validation"` is for validation only.
-The speculative runner rejects unsupported modes rather than silently running
-them under the wrong rules. The `mod_exp` cost of 106 is permitted in both modes;
-the two rejection cases apply only to speculative execution.
+Reject unsupported modes rather than silently running cases under the wrong rules.
+
+### Signed-block validation
+
+For `mod_exp`, cost 106 is permitted in both modes. The `cost-107` and
+`exp-too-long` pairs use identical operands and output prefill. A speculative
+push must trap. Apply the validation twin as a transaction in a signed block:
+the contract must observe return code `0` and the full modulus-width result.
+Local block production also applies the speculative limits, so it cannot be
+used to select these transactions for inclusion.
 
 ## File layout
 
@@ -59,6 +72,7 @@ the two rejection cases apply only to speculative execution.
 |---|---|
 | `function`, `module`, `signature` | The import and its WebAssembly type. A runner asserts these against its own table. |
 | `activation` | `protocol_feature` with the feature digest, or `genesis`. A runner asserts the digest equals the one in its chain configuration. `before` states what happens to a contract importing the function before activation. |
+| `requires_feature` | Optional in draft 3, forbidden in drafts 1 and 2. Match both `feature_name` and `feature_digest` against the chain, then enable that feature for every call in this file. Reject unsupported prerequisites. This does not change when the import becomes available. |
 | `args` | Logical arguments in call order. A `span` or `out_span` takes two wasm params (pointer, length) unless it declares `fixed_bytes`; a scalar takes one. |
 | `memory` | Default linear memory: `{ "pages": n }`, or `"none"` for a module without memory. A case may override it. |
 | `blobs` | Named byte strings reused by cases (keys, long signatures). |
@@ -113,7 +127,11 @@ A case expects exactly one of:
   unchanged on `-1` and preserve oversized tails on success.
 - `{ "trap": kind }`: the call aborts the transaction.
   - `access_violation`: a span reaches outside linear memory, or the module has no memory.
-  - `aliasing`: two non-empty spans that the function forbids to overlap do overlap.
+  - `aliasing`: two non-empty spans of the call overlap. Spring applies this to every pair of
+    spans of a function registered through `REGISTER_HOST_FUNCTION`, read-only or not, before
+    the function body runs (`preconditions.hpp` `core_precondition`), so the trap comes before
+    any length rule and after the bounds check. An empty span overlaps nothing, and spans that
+    only touch do not overlap. The functions that are not in Spring follow the same rule.
   - `other`: any other abort. `note` is required and says which.
 
 A runner maps its own error types onto these kinds. A runner that cannot tell two
@@ -133,6 +151,34 @@ they agree on inputs the file lacks, and an `observed` case only pins what one o
 does today. Prefer `standard` and `oracle`; move `observed` cases to another kind when
 someone confirms them.
 
+### Chain settings
+
+Chains that share a host function can still differ in one of its rules. Where a chain spec
+setting (an `[extensions]` key) decides the outcome, the case names it:
+
+```json
+{ "id": "count/wrapping_u32/valid-to-end", "chain_settings": { "bls_count_size_check": "wrapping_u32" }, ... }
+```
+
+A case with `chain_settings` describes a consensus rule of the chains that have that setting,
+and of no other chain. A case without it holds under every value. The only setting so far is
+`bls_count_size_check`, for `bls_g1_weighted_sum`, `bls_g2_weighted_sum` and `bls_pairing`:
+
+- `wrapping_u32`: the count times the element size is a 32-bit product, as in Spring. A count
+  for which it wraps passes the size check, and the elements are read from linear memory past
+  the spans: `-1` at the first invalid point, an access violation when a read leaves memory.
+- `checked_u64`: the product is 64-bit. The same call is a size mismatch and returns `-1`
+  without reading an element.
+
+Where the two differ, the file holds the same call twice, as `count/wrapping_u32/<name>` and
+`count/checked_u64/<name>`. A node that implements one form runs the cases of that form and
+skips the other; it must not treat the other form's cases as failures or as passes.
+
+Replaying the `wrapping_u32` cases on a Spring node: Spring reserves memory in proportion to
+the count before it reads the first element (SB-03 in `docs/SPRING-FORK-BACKPORTS.md`), about
+2^27 elements for these cases. A node that cannot reserve that much ends its process instead
+of producing the outcome the case describes. Use a disposable node with no production role.
+
 ## Rules for runners
 
 1. Reject a file whose `schema_version` the runner does not know.
@@ -144,6 +190,9 @@ someone confirms them.
 4. Fail on an unknown field or an unresolved `blob` or `source` name.
 5. Vendor the files at a pinned commit and record their hash. Do not download them
    during the test.
+6. Run a case with `chain_settings` only on a chain that has those settings, and reject a
+   setting or value the runner does not know. A runner that can configure the setting runs the
+   file once per value, with the untagged cases under every value.
 
 ## Changing the files
 
@@ -174,16 +223,25 @@ and size rules are identified separately in each file's `sources`.
 
 The legacy recovery imports take a fixed digest pointer and FC-encoded signatures
 and keys. A K1 or R1 key needs 34 bytes: a variant tag and 33 compressed bytes.
-Run these two files before `WEBAUTHN_KEY` activation, with two supported key
-types. Unlike unknown variant 3, the WebAuthn signature and key (variant 2)
-decode successfully but are not yet permitted. The generator verifies the
-assertion against its matching R1 point before encoding it.
+Run `recover_key.json` and `assert_recover_key.json` before `WEBAUTHN_KEY` activation, with two supported key
+types. WebAuthn (variant 2) decodes but is not yet permitted. The generator
+verifies the assertion against its matching R1 point before encoding it.
+The `unknown-tag` cases use 127, outside the known variant tables. Variant 3
+is separate: it traps as unknown on chains that do not assign it and as
+unactivated on chains that do. The portable expectation is the trap, not its cause.
 
 In contrast, `k1_recover` takes the signature first and returns a 65-byte
 uncompressed key even when the header has the compression bit set. Its vectors
 combine Spring's published answer with SEC 1 recovery identities. Zero digest
 and equal scalars let the generator check both high-X recovery IDs using only
 point decompression, independent of the implementation under test.
+
+The two `_webauthn.json` files reuse the inactive assertion with `WEBAUTHN_KEY`
+active (three supported key types). The imports remain available at genesis.
+The recovered key includes the presence byte and length-prefixed relying party
+ID. Unlike K1/R1, a 33-byte destination is enough: `recover_key` copies the
+prefix that fits but returns the full size. `assert_recover_key` compares the
+entire key, including the variant. The same generator writes all four files.
 
 The BN254 cases combine Spring's known answers and EIP-196/197 with explicit
 field, scalar and subgroup boundaries. In particular, the pairing cases
@@ -230,6 +288,7 @@ The following files are also written by deterministic, zero-dependency generator
     bun tools/host-vectors/gen_lms.mjs <output.json>
     bun tools/host-vectors/gen_bip340.mjs <output.json>
     bun tools/host-vectors/gen_ed25519_batch.mjs <output.json>
+    bun tools/host-vectors/gen_curve_ops.mjs <output-directory>
 
 - `gen_lms.mjs` embeds and verifies RFC 8554 Appendix F Test Case 1 (`H5_W8 x H5_W8`) and
   Test Case 2 (`H10_W4 x H5_W8`, plus its extracted top-level `LMS H10_W4` signature), and
@@ -249,6 +308,14 @@ The following files are also written by deterministic, zero-dependency generator
   and a single bad item buried in a 16-item batch). Consensus invariant: for every well-framed
   in-cap batch, **the batch result equals the logical AND of `env.ed25519_verify` on each item**
   (and rejects non-canonical point encodings).
+- `gen_curve_ops.mjs` writes the four point-function files. It implements the Ed25519 and
+  secp256k1 group laws in affine BigInt arithmetic and checks them against the runtime's
+  built-in Ed25519 public-key derivation and the secp256k1 key pairs of BIP-340 test vectors
+  0 to 3 before it writes anything. The cases pin the rules a second implementation is most likely to get
+  differently: scalars are reduced modulo the group order before they multiply, also for an
+  Edwards point of small order; the Edwards identity is a valid operand and result, while a
+  secp256k1 sum at infinity returns `-1`; only canonical encodings decode; the output must
+  be exactly one point wide and is untouched on `-1`.
 - `fndsa_verify.json` holds deterministic **Draft FIPS 206** (`FN-DSA-512` `logn = 9`, 897 B pk /
   666 B raw sig; `FN-DSA-1024` `logn = 10`, 1,793 B pk / 1,280 B raw sig) vectors generated via
   Thomas Pornin's `fn-dsa 0.4.0` crate in **pure raw mode with empty domain context**
